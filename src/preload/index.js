@@ -4,8 +4,8 @@ const { contextBridge, ipcRenderer } = require("electron");
 const NS = "qwqnt.message-to-image";
 
 contextBridge.exposeInMainWorld("messageToImage", {
-  apiVersion: 2,
-  saveBase64ToFile: (fileName, base64) => ipcRenderer.send(`${NS}.saveBase64ToFile`, fileName, base64),
+  apiVersion: 3,
+  saveBase64ToFile: (fileName, base64) => ipcRenderer.invoke(`${NS}.saveBase64ToFile`, fileName, base64),
   log: (...args) => ipcRenderer.send(`${NS}.log`, ...args),
   // 读取本地图片文件 → { dataUrl } 或 { error }
   readLocalImage: (filePath) =>

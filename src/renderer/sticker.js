@@ -6,6 +6,8 @@ import { layoutNodes, getRenderer } from "./ir.js";
 import { loadAvatar } from "./avatar.js";
 import { preloadImageNodes } from "./renderers/image.js";
 import { COLORS, MSG_BOX_MAX_WIDTH, MAX_SCALE } from "./constants.js";
+import { exportAnimation } from "./animation.js";
+import { showNotification } from "./notification.js";
 
 let logMain = () => {};
 let saveBase64 = (fileName, base64) => {
@@ -47,11 +49,13 @@ export async function createSticker(config) {
 
   // 预加载所有消息的头像与图片节点
   const avatarTasks = [];
+  const imageNodes = [];
   for (const it of items) {
     if (it.type !== "msg") continue;
-    avatarTasks.push(preloadImageNodes(it.nodes));
+    imageNodes.push(...(it.nodes || []));
     avatarTasks.push(loadAvatar(it).then((img) => (it.avatarImg = img)));
   }
+  avatarTasks.push(preloadImageNodes(imageNodes));
   await Promise.all(avatarTasks);
 
   // 逐条测量尺寸
@@ -119,6 +123,7 @@ export async function createSticker(config) {
   canvasEl.width = pixelWidth;
   canvasEl.height = pixelHeight;
 
+  const draw = () => {
   // 整体按 zoom 放大：之后一律用逻辑坐标绘制
   ctx.save();
   ctx.scale(zoom, zoom);
@@ -196,6 +201,16 @@ export async function createSticker(config) {
   }
   ctx.restore();
 
+  };
+  const animation = await exportAnimation(canvasEl, items.flatMap(it => it.nodes || []), zoom, draw);
+  const suffix = Math.random().toString(36).slice(2, 8);
+  if (animation) {
+    const result = await saveBase64(`${Date.now()}-${suffix}.gif`, animation.base64);
+    if (result?.cancelled) return { width: canvasEl.width, height: canvasEl.height, cancelled: true };
+    showNotification("动图已生成并保存");
+    return { width: canvasEl.width, height: canvasEl.height, format: "gif", frames: animation.frames, duration: animation.duration };
+  }
+  draw();
   let base64;
   try {
     base64 = canvasEl.toDataURL("image/png", 1);
@@ -211,8 +226,9 @@ export async function createSticker(config) {
     }
     throw err;
   }
-  const suffix = Math.random().toString(36).slice(2, 8);
   if (base64 === "data:,") throw new Error("画布导出失败，请降低渲染倍率");
-  await saveBase64(`${Date.now()}-${suffix}.png`, base64);
-  return { width: canvasEl.width, height: canvasEl.height };
+  const result = await saveBase64(`${Date.now()}-${suffix}.png`, base64);
+  if (result?.cancelled) return { width: canvasEl.width, height: canvasEl.height, cancelled: true };
+  showNotification("图片已生成并保存");
+  return { width: canvasEl.width, height: canvasEl.height, format: "png" };
 }

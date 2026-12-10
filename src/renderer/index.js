@@ -12,6 +12,7 @@ import { getParentElement, getUserName, getAvatarImg, isDarkTheme, logMain, find
 import { readConfig } from "./config.js";
 import { setupMultiSelect, setMultiSelectHooks } from "./multi-select.js";
 import { buildSettingsUI, bindSettingsState } from "./settings-ui.js";
+import { showNotification } from "./notification.js";
 
 // 传给 hako registerPluginSettings 的最小清单
 const pluginPackageJson = {
@@ -46,7 +47,10 @@ setStickerHooks({
   log: logMain,
   save: (fileName, base64) => {
     if (window.messageToImage && window.messageToImage.saveBase64ToFile) {
-      return window.messageToImage.saveBase64ToFile(fileName, base64);
+      return window.messageToImage.saveBase64ToFile(fileName, base64).then(result => {
+        if (result?.error) throw new Error(result.error);
+        return result;
+      });
     } else {
       throw new Error("preload 未注入 window.messageToImage");
     }
@@ -133,7 +137,10 @@ new MutationObserver(() => {
     const scale = pluginConfig.scale > 0 ? pluginConfig.scale : 2;
     const data = { ...msgSticker, isDark: isDarkTheme(), scale };
     data.items = [{ type: "msg", ...msgSticker }];
-    appendMenuItem(qContextMenu, imageIcon, "转图片", () => createSticker(data).catch(err => logMain("导出失败:", err?.message || String(err))));
+      appendMenuItem(qContextMenu, imageIcon, "转图片", () => createSticker(data).catch(err => {
+        logMain("导出失败:", err?.message || String(err));
+        showNotification(`生成失败：${err?.message || String(err)}`, "error");
+      }));
   }
 }).observe(document.body, { childList: true, subtree: true });
 

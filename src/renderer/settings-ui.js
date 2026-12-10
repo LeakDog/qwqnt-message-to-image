@@ -1,6 +1,9 @@
 // Shadow DOM 隔离 QQ / 第三方主题的 input 重置规则，主题颜色仍由 CSS 变量继承。
 import { normalizeConfig, readConfig, writeConfig } from "./config.js";
 
+const PLUGIN_VERSION = __PLUGIN_VERSION__;
+const BUILD_DATE = __BUILD_DATE__;
+
 let setPluginConfig = () => {};
 export function bindSettingsState({ setConfig }) {
   setPluginConfig = setConfig || (() => {});
@@ -42,29 +45,33 @@ export function buildSettingsUI(view) {
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `
     <style>
-      :host { display:block; min-width:0; color:var(--text_primary, #333); font:14px/1.6 system-ui, sans-serif; }
+      :host { display:block !important; min-width:0 !important; color:var(--text_primary, #333) !important; font:14px/1.6 system-ui, sans-serif !important; }
       *, *::before, *::after { box-sizing:border-box; }
-      .settings { padding:20px 16px; max-width:760px; margin:0 auto; }
-      h2 { margin:0 0 6px; font-size:18px; font-weight:600; }
+      .settings { display:block !important; width:100% !important; max-width:none !important; padding:24px 20px !important; margin:0 !important; }
+      h2 { display:block !important; margin:0 0 8px !important; font-size:18px !important; font-weight:600 !important; }
       .description, .hint { color:var(--text_secondary, #888); font-size:12px; }
-      .description { margin:0 0 24px; }
-      .field { margin:0 0 20px; padding:16px; border:1px solid var(--border_primary, #8886); border-radius:10px; }
-      label { display:block; font-weight:500; margin-bottom:10px; }
-      .control { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
-      input { min-width:0; height:36px; padding:7px 10px; border:1px solid var(--border_primary, #8888); border-radius:6px;
-        background:var(--fill_standard_primary, #8882); color:var(--text_primary, #333); font:inherit; }
-      input:focus { outline:2px solid var(--brand_standard, #3987ff); outline-offset:1px; }
-      input::placeholder { color:var(--text_secondary, #888); }
-      input[type=number] { width:110px; }
-      input[type=text] { width:100%; }
-      .hint { margin:10px 0 0; overflow-wrap:anywhere; }
+      .description { margin:0 0 24px !important; }
+      .build-info { display:flex !important; justify-content:space-between !important; gap:12px !important; flex-wrap:wrap !important; margin:0 0 22px !important; padding:12px 16px !important;
+        border:0 !important; border-radius:8px !important; background:var(--fill_standard_secondary, #8882) !important; }
+      .field { display:block !important; margin:0 0 16px !important; padding:14px 16px !important; border:0 !important; border-radius:8px !important;
+        background:var(--fill_standard_secondary, #8882) !important; }
+      label { display:block !important; font-weight:500 !important; margin-bottom:10px !important; }
+      .control { display:flex !important; align-items:center !important; gap:10px !important; flex-wrap:wrap !important; }
+      input { display:block !important; min-width:0 !important; height:36px !important; padding:7px 10px !important; border:1px solid rgba(128,128,128,.55) !important;
+        border-radius:6px !important; background:var(--bg_bottom_standard, #8882) !important; color:var(--text_primary, #eee) !important; font:inherit !important; box-shadow:none !important; }
+      input:focus { outline:2px solid var(--brand_standard, #3987ff) !important; outline-offset:1px !important; }
+      input::placeholder { color:var(--text_secondary, #888) !important; }
+      input[type=number] { width:110px !important; }
+      input[type=text] { width:100% !important; }
+      .hint { margin:10px 0 0 !important; overflow-wrap:anywhere !important; }
       .status { min-height:20px; margin-top:6px; font-size:12px; color:var(--text_secondary, #888); }
       .status.error { color:var(--text_error, #e55); }
       @media(max-width:480px) { .settings { padding:16px 4px; } .field { padding:12px; } }
     </style>
     <section class="settings" aria-label="消息转图片设置">
       <h2>消息转图片</h2>
-      <p class="description">右键消息或在多选工具栏点击「转图片」导出 PNG。修改后自动保存，下次转图片生效。</p>
+      <p class="description">右键消息或在多选工具栏点击「转图片」导出 PNG，含动图时导出 GIF。修改后自动保存，下次转图片生效。</p>
+      <div class="build-info"><span>插件版本：v${PLUGIN_VERSION}</span><span>构建时间：${BUILD_DATE}</span></div>
       <div class="field">
         <label for="m2i-scale">渲染倍率</label>
         <div class="control"><input id="m2i-scale" type="number" min="1" max="8" step="1" aria-describedby="scale-hint" /><span>倍</span></div>

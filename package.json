@@ -1,8 +1,8 @@
 {
   "$schema": "https://raw.githubusercontent.com/qwqnt-community/types/main/plugin.schema.json",
   "name": "qwqnt-message-to-image",
-  "version": "0.0.8",
-  "description": "将 QQ 文本、图片和引用消息导出为头像+昵称+气泡样式的 PNG，支持原生多选。",
+  "version": "0.0.12",
+  "description": "将 QQ 文本、图片和引用消息导出为头像+昵称+气泡样式的 PNG/GIF，支持原生多选。",
   "author": "移植自 xiyuesaves/lite_tools",
   "license": "GPL-3.0",
   "scripts": {
@@ -24,5 +24,8 @@
     "dependencies": {
       "qwqnt-hako": "^1.0.1"
     }
+  },
+  "dependencies": {
+    "gifenc": "1.0.3"
   }
 }

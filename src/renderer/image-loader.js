@@ -45,7 +45,7 @@ export function isExportableImage(image) {
   } catch { return false; }
 }
 
-export async function loadImageSrc(url) {
+export async function loadImageSrc(url, { onBytes } = {}) {
   if (!url) return null;
   const filePath = toLocalFilePath(url);
   // 旧 preload 的广播回包不支持并发；renderer 单独更新时改走协议加载。
@@ -54,7 +54,10 @@ export async function loadImageSrc(url) {
       const result = await window.messageToImage.readLocalImage(filePath);
       if (result?.dataUrl) {
         const image = await imageFromSrc(result.dataUrl);
-        if (image) return image;
+        if (image) {
+          if (onBytes) onBytes(new Uint8Array(await (await fetch(result.dataUrl)).arrayBuffer()));
+          return image;
+        }
       }
     } catch { /* 继续协议加载 */ }
   }
@@ -63,16 +66,20 @@ export async function loadImageSrc(url) {
     url = "appimg://" + encodeURI(filePath.replace(/\\/g, "/")).replace(/#/g, "%23").replace(/\?/g, "%3F");
   }
 
-  if (/^(https?:|appimg:|app:|file:)/i.test(url)) {
+  if (/^(https?:|appimg:|app:|file:|data:|blob:)/i.test(url)) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT);
     let objectUrl;
     try {
       const response = await fetch(url, { signal: controller.signal });
       if (response.ok) {
-        objectUrl = URL.createObjectURL(await response.blob());
+        const blob = await response.blob();
+        objectUrl = URL.createObjectURL(blob);
         const image = await imageFromSrc(objectUrl);
-        if (image) return image;
+        if (image) {
+          if (onBytes) onBytes(new Uint8Array(await blob.arrayBuffer()));
+          return image;
+        }
       }
     } catch { /* 继续 Image 加载 */ }
     finally {

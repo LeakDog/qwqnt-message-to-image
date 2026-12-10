@@ -44,6 +44,21 @@ test("multiple pictures without data-element-id use their corresponding DOM imag
   assert.deepEqual(nodes.map(n => [n.data.dw, n.data.dh]), [[112, 150], [200, 100]]);
 });
 
+test("animated pictures try the original URL before a static DOM thumbnail", () => {
+  const image = {
+    currentSrc: "https://example.test/thumb.jpg",
+    src: "https://example.test/thumb.jpg",
+    closest: selector => selector === ".pic-element--gif" ? {} : null,
+    getBoundingClientRect: () => ({ width: 120, height: 90 }),
+  };
+  const messageEl = { querySelectorAll: selector => selector === "[data-element-id]" ? [] : [image] };
+  const [node] = parseMessage({ elements: [{ picElement: {
+    picType: 2000, originImageUrl: "https://example.test/original.gif",
+  } }] }, { messageEl });
+  assert.equal(node.data.animatedHint, true);
+  assert.deepEqual(node.data.urls.slice(0, 2), ["https://example.test/original.gif", image.currentSrc]);
+});
+
 test("layout preserves trailing blank line and block ordering", () => {
   const nodes = parseMessage({ elements: [{ textElement: { content: "a\n\n" } }] });
   const ctx = { measureText: text => ({ width: text.length * 10 }) };

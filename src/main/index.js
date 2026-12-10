@@ -63,7 +63,7 @@ ipcMain.handle(CH_READ_FILE, async (_event, filePath) => {
   }
 });
 
-ipcMain.on(CH_SAVE, async (event, fileName, base64) => {
+ipcMain.handle(CH_SAVE, async (event, fileName, base64) => {
   try {
     const config = loadConfig();
 
@@ -80,8 +80,9 @@ ipcMain.on(CH_SAVE, async (event, fileName, base64) => {
     // 已配置固定目录且存在 → 直接写入；写失败则回落到保存对话框
     if (config.savePath && existsSync(config.savePath)) {
       try {
-        writeFileSync(path.join(config.savePath, fileName), buffer, { encoding: null });
-        return;
+        const filePath = path.join(config.savePath, fileName);
+        writeFileSync(filePath, buffer, { encoding: null });
+        return { filePath };
       } catch (err) {
         console.error("[消息转图片] 固定目录写入失败，改用保存对话框:", err);
       }
@@ -93,7 +94,9 @@ ipcMain.on(CH_SAVE, async (event, fileName, base64) => {
       message: "选择图片保存位置",
       defaultPath: fileName,
       properties: ["dontAddToRecent"],
-      filters: [{ name: "PNG 图片", extensions: ["png"] }],
+      filters: /^data:image\/gif;base64,/i.test(payload)
+        ? [{ name: "GIF 动图", extensions: ["gif"] }]
+        : [{ name: "PNG 图片", extensions: ["png"] }],
     };
     const parent = BrowserWindow.fromWebContents(event.sender);
     const result = parent
@@ -101,9 +104,12 @@ ipcMain.on(CH_SAVE, async (event, fileName, base64) => {
       : await dialog.showSaveDialog(dialogOpts);
     if (!result.canceled && result.filePath) {
       writeFileSync(result.filePath, buffer, { encoding: null });
+      return { filePath: result.filePath };
     }
+    return { cancelled: true };
   } catch (err) {
     console.error("[消息转图片] 保存失败", err);
+    return { error: String(err?.message || err) };
   }
 });
 

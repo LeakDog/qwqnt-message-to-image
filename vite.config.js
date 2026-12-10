@@ -2,10 +2,12 @@
 // 参照官方 qwqnt-hako 的做法：`vite build --mode <x>` 逐个产出单文件入口，
 // 供 package.json 的 inject 指向 dist/ 下的产物。
 const path = require("node:path");
+const packageJson = require("./package.json");
 
-function baseLib({ mode, entry, name, format, outDir }) {
+function baseLib({ mode, entry, name, format, outDir, define }) {
   return {
     mode,
+    define,
     build: {
       outDir,
       emptyOutDir: true,
@@ -49,6 +51,10 @@ module.exports = ({ mode }) => {
         name: "m2i",
         format: "iife",
         outDir: "dist/renderer",
+        define: {
+          __PLUGIN_VERSION__: JSON.stringify(packageJson.version),
+          __BUILD_DATE__: JSON.stringify(new Date().toISOString().slice(0, 10)),
+        },
       });
     default:
       throw new Error(`未知构建 mode: ${mode}`);

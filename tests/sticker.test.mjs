@@ -15,7 +15,10 @@ test("block image fits inside bubble and following text starts after its bottom"
   };
   const canvas = { getContext: () => ctx, toDataURL: () => "data:image/png;base64,dGVzdA==" };
   const original = globalThis.document;
-  globalThis.document = { createElement: () => canvas };
+  globalThis.document = {
+    createElement: () => canvas,
+    documentElement: { appendChild() {} },
+  };
   registerElementRenderer("test-block", {
     measure: () => ({ w: 100, h: 80 }),
     draw: (_node, x, y) => { block = { x, y, h: 80 }; },
