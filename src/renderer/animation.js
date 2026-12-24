@@ -101,21 +101,30 @@ export function frameAt(animation, time) {
   return animation.frames.find(frame => position < frame.start + frame.delay) || animation.frames.at(-1);
 }
 
-async function decodeAnimation(node, zoom, budget) {
+async function decodeAnimation(node, zoom, budget, task) {
   const bytes = node.data.sourceBytes;
   const type = animationMime(bytes);
   if (!type) {
     if (node.data.animatedHint) throw new Error("无法读取动图原始数据，请等待原图下载完成后重试");
     return null;
   }
-  if (!isAnimatedImage(bytes)) return null;
+  if (!isAnimatedImage(bytes)) {
+    if (node.data.animatedHint) throw new Error("当前只取得了静态缩略图，请在 QQ 中打开原图后重试");
+    return null;
+  }
   if (bytes.byteLength > 32 * 1024 * 1024) throw new Error("动图源文件超过 32 MB");
   if (typeof ImageDecoder === "undefined" || typeof ImageDecoder.isTypeSupported !== "function" || !await ImageDecoder.isTypeSupported(type)) {
     throw new Error("当前 QQ 不支持此动图的逐帧解码，请更新 QQ 后重试");
   }
   const decoder = new ImageDecoder({ data: bytes, type, preferAnimation: true });
+  let closed = false;
+  const close = () => {
+    if (!closed) { closed = true; decoder.close(); }
+  };
+  task?.signal.addEventListener("abort", close, { once: true });
   const frames = [];
   try {
+    task?.check();
     await decoder.tracks.ready;
     const count = decoder.tracks.selectedTrack?.frameCount || 0;
     if (count <= 1) return null;
@@ -129,6 +138,7 @@ async function decodeAnimation(node, zoom, budget) {
     if (budget.bytes > MAX_MEMORY) throw new Error("动图解码内存超过 64 MB，请降低倍率或减少动图数量");
     let duration = 0;
     for (let index = 0; index < count; index++) {
+      task?.check();
       const { image } = await decoder.decode({ frameIndex: index, completeFramesOnly: true });
       try {
         const delay = frameDelay(image.duration);
@@ -144,8 +154,12 @@ async function decodeAnimation(node, zoom, budget) {
     return { node, frames, duration };
   } catch (error) {
     for (const frame of frames) frame.image.width = frame.image.height = 0;
+    task?.check();
     throw error;
-  } finally { decoder.close(); }
+  } finally {
+    task?.signal.removeEventListener("abort", close);
+    close();
+  }
 }
 
 export function encodeGifFrame(encoder, rgba, width, height, delay) {
@@ -174,12 +188,13 @@ export function encodeGifFrame(encoder, rgba, width, height, delay) {
   });
 }
 
-export async function exportAnimation(canvas, nodes, zoom, draw) {
+export async function exportAnimation(canvas, nodes, zoom, draw, task) {
   const animations = [];
   const budget = { bytes: 0 };
   try {
     for (const node of nodes.filter(node => node.type === "image")) {
-      const animation = await decodeAnimation(node, zoom, budget);
+      task?.check();
+      const animation = await decodeAnimation(node, zoom, budget, task);
       if (animation) animations.push(animation);
     }
     if (!animations.length) return null;
@@ -190,6 +205,7 @@ export async function exportAnimation(canvas, nodes, zoom, draw) {
     const encoder = GIFEncoder();
     const ctx = canvas.getContext("2d");
     for (const { time, delay } of timeline) {
+      task?.check();
       for (const animation of animations) animation.node.data.frameImage = frameAt(animation, time).image;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       draw();

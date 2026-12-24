@@ -17,6 +17,11 @@ export function makeNode(type, inline, data) {
 
 // 元素渲染器注册表
 const elementRenderers = new Map();
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+export function textSegments(text) {
+  return graphemes.segment(text);
+}
 export function registerElementRenderer(type, renderer) {
   elementRenderers.set(type, renderer);
 }
@@ -80,8 +85,8 @@ export function layoutNodes(ctx, nodes, maxWidth, font) {
       trailingNewline = false;
       continue;
     }
-    const text = String(node.data.text || "").replace(/\r/g, "");
-    for (const ch of text) {
+    const text = String(node.data.text || "").replace(/\r\n?/g, "\n");
+    for (const { segment: ch } of textSegments(text)) {
       if (ch === "\n") {
         pushLine();
         trailingNewline = true;

@@ -26,6 +26,9 @@ test("static GIFs remain exportable without a frame decoder", async () => {
       sourceBytes: bytes, dw: 1, dh: 1, image: { naturalWidth: 1, naturalHeight: 1 },
     } });
     assert.equal(await exportAnimation({}, [node(staticImage.bytes())], 1, () => {}), null);
+    const knownAnimated = node(staticImage.bytes());
+    knownAnimated.data.animatedHint = true;
+    await assert.rejects(exportAnimation({}, [knownAnimated], 1, () => {}), /静态缩略图/);
     await assert.rejects(exportAnimation({}, [node(animatedImage.bytes())], 1, () => {}), /逐帧解码/);
   } finally {
     globalThis.ImageDecoder = originalDecoder;

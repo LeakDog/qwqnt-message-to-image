@@ -2,10 +2,15 @@
 import { makeNode, registerElementRenderer } from "../ir.js";
 
 // 按 QQ 本地时间格式：同日只显示 HH:mm；同年显示 M月D日 HH:mm；跨年显示 YYYY年M月D日 HH:mm
-export function formatTime(time) {
-  if (!time) return "";
+export function messageTimeMs(time) {
+  if (!time) return NaN;
+  if (time instanceof Date) return time.getTime();
   const numeric = Number(time);
-  const d = new Date(Number.isFinite(numeric) ? (numeric < 1e12 ? numeric * 1000 : numeric) : time);
+  return new Date(Number.isFinite(numeric) ? (numeric < 1e12 ? numeric * 1000 : numeric) : time).getTime();
+}
+
+export function formatTime(time) {
+  const d = new Date(messageTimeMs(time));
   if (isNaN(d.getTime())) return "";
   const pad = (n) => String(n).padStart(2, "0");
   const now = new Date();

@@ -28,8 +28,9 @@ registerElementRenderer("image", {
     const originUrl = /^https?:\/\//i.test(pic.originImageUrl || "") ? pic.originImageUrl : "";
     const domUrls = [image?.currentSrc, image?.src];
     const isAnimated = Number(pic.picType) === 2000 || !!image?.closest?.(".pic-element--gif");
+    const tryOriginalFirst = isAnimated || /\.gif(?:[?#]|$)/i.test(originUrl || pic.sourcePath || "");
     const urls = [...new Set([
-      ...(isAnimated ? [originUrl, pic.sourcePath, ...domUrls] : [pic.sourcePath, ...domUrls, originUrl]),
+      ...(tryOriginalFirst ? [originUrl, pic.sourcePath, ...domUrls] : [pic.sourcePath, ...domUrls, originUrl]),
       pic.url, pic.picUrl, pic.imageUrl,
       ...pathValues(pic.thumbPath), pic.thumbImageUrl, pic.thumbnailUrl,
       pic.path, pic.filePath, pic.localPath, pic.localUrl,
@@ -41,7 +42,9 @@ registerElementRenderer("image", {
     dw = Math.max(1, Math.round(dw * scale));
     dh = Math.max(1, Math.round(dh * scale));
     const animatedHint = isAnimated;
-    return makeNode("image", false, { urls, dw, dh, animatedHint, image: null, loaded: false, failed: false });
+    const mediaId = pic.fileUuid || pic.md5HexStr;
+    const key = el.elementId == null ? null : JSON.stringify([String(el.elementId), mediaId || ""]);
+    return makeNode("image", false, { urls, dw, dh, animatedHint, key, image: null, loaded: false, failed: false });
   },
   measure(_ctx, node) { return { w: node.data.dw, h: node.data.dh }; },
   draw(node, x, y, { ctx, colors, fontFamily }) {
@@ -68,14 +71,14 @@ registerElementRenderer("image", {
   },
 });
 
-export async function preloadImageNodes(nodes) {
+export async function preloadImageNodes(nodes, budget) {
   let retainedBytes = 0;
   for (const node of (nodes || []).filter(node => node.type === "image")) {
     if (node.data.loaded || node.data.failed) continue;
     let staticFallback;
     for (const url of node.data.urls) {
       let candidateBytes = null;
-      const image = await loadImageSrc(url, { onBytes: bytes => {
+      const image = await loadImageSrc(url, { budget, onBytes: bytes => {
         // 静态 JPEG/PNG 不必保留一份原始文件数据。
         candidateBytes = animationMime(bytes) ? bytes : null;
       } });
@@ -94,9 +97,6 @@ export async function preloadImageNodes(nodes) {
       node.data.sourceBytes = staticFallback.sourceBytes;
       node.data.image = staticFallback.image;
       node.data.loaded = true;
-      if (staticFallback.sourceBytes && animationMime(staticFallback.sourceBytes) && !isAnimatedImage(staticFallback.sourceBytes)) {
-        node.data.animatedHint = false;
-      }
     }
     if (node.data.sourceBytes) {
       retainedBytes += node.data.sourceBytes.byteLength;

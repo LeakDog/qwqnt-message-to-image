@@ -1,69 +1,102 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import path from "node:path";
 import vm from "node:vm";
 
-test("concurrent local image requests receive their own out-of-order replies", async () => {
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==", "base64");
+const gif = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
+const source = await readFile(new URL("../src/main/index.js", import.meta.url), "utf8");
+const preload = await readFile(new URL("../src/preload/index.js", import.meta.url), "utf8");
+
+function setup({ files, savePath = "", failWrite = false }) {
   const handlers = new Map();
-  const pending = new Map();
+  const dialogs = [];
+  const writes = new Map();
+  const mainFrame = { url: "app://./renderer/index.html" };
+  const event = { sender: { mainFrame }, senderFrame: mainFrame };
   let bridge;
   const electron = {
     ipcMain: { on() {}, handle: (channel, fn) => handlers.set(channel, fn) },
-    ipcRenderer: { send() {}, invoke: (channel, ...args) => handlers.get(channel)({}, ...args) },
+    ipcRenderer: { send() {}, invoke: (channel, ...args) => handlers.get(channel)(event, ...args) },
     contextBridge: { exposeInMainWorld: (_name, value) => { bridge = value; } },
+    BrowserWindow: { fromWebContents: () => ({}) },
+    dialog: { showSaveDialog: async (_parent, options) => {
+      dialogs.push(options);
+      return { canceled: false, filePath: path.win32.join("C:\\chosen", options.defaultPath) };
+    } },
   };
   const common = { console: { log() {}, error() {} }, setTimeout, clearTimeout, Buffer };
-  vm.runInNewContext(await readFile(new URL("../src/main/index.js", import.meta.url), "utf8"), {
-    ...common, require: name => {
-      if (name === "electron") return electron;
-      if (name === "fs") return {};
-      if (name === "fs/promises") return { readFile: path => new Promise((resolve, reject) => pending.set(path, { resolve, reject })) };
-      if (name === "path") return { resolve: p => p, extname: p => p.slice(p.lastIndexOf(".")) };
-      throw new Error(name);
+  const fs = {
+    realpath: async file => file,
+    mkdtemp: async prefix => `${prefix}fixture`,
+    writeFile: async (file, bytes) => {
+      if (failWrite) throw new Error("ENOSPC");
+      writes.set(file, bytes);
     },
-  });
-  vm.runInNewContext(await readFile(new URL("../src/preload/index.js", import.meta.url), "utf8"), {
-    ...common, require: () => electron,
-  });
-  const a = bridge.readLocalImage("a.png");
-  const b = bridge.readLocalImage("b.jpg");
-  const missing = bridge.readLocalImage("missing.png");
-  pending.get("b.jpg").resolve(Buffer.from("second"));
-  pending.get("missing.png").reject(new Error("ENOENT"));
-  pending.get("a.png").resolve(Buffer.from("first"));
-  assert.equal((await a).dataUrl, "data:image/png;base64,Zmlyc3Q=");
-  assert.equal((await b).dataUrl, "data:image/jpeg;base64,c2Vjb25k");
-  assert.equal((await missing).error, "ENOENT");
+    rename: async (from, to) => { writes.set(to, writes.get(from)); writes.delete(from); },
+    rm: async dir => {
+      for (const file of writes.keys()) if (path.win32.dirname(file) === dir) writes.delete(file);
+    },
+    open: async (file, flags) => {
+      if (flags === "wx") {
+        if (writes.has(file)) throw Object.assign(new Error("exists"), { code: "EEXIST" });
+        return { writeFile: async bytes => { writes.set(file, bytes); }, close: async () => {} };
+      }
+      const bytes = await files.get(file);
+      return { stat: async () => ({ isFile: () => true, size: bytes.length }), close: async () => {},
+        read: async (target, offset, count, position) => ({ bytesRead: bytes.copy(target, offset, position, position + count) }) };
+    },
+  };
+  vm.runInNewContext(source, { ...common, PluginSettings: { main: { readConfig: () => ({ savePath }) } },
+    require: name => ({ electron, "fs/promises": fs, path: path.win32 })[name] });
+  vm.runInNewContext(preload, { ...common, require: () => electron });
+  return { bridge, dialogs, writes, event };
+}
+
+test("concurrent approved cache requests receive their own out-of-order replies", async () => {
+  const files = new Map();
+  const folder = "C:\\synthetic\\nt_qq\\nt_data\\Pic";
+  const a = path.win32.join(folder, "a");
+  const b = path.win32.join(folder, "b");
+  const missing = path.win32.join(folder, "missing");
+  const deferred = [a, b, missing].map(file => Promise.withResolvers());
+  [a, b, missing].forEach((file, i) => files.set(file, deferred[i].promise));
+  const { bridge } = setup({ files });
+  const inputs = [a, b, missing].map(file => bridge.readLocalImage(file));
+  await new Promise(setImmediate);
+  deferred[1].resolve(gif);
+  deferred[2].reject(new Error("ENOENT"));
+  deferred[0].resolve(png);
+  assert.equal((await inputs[0]).dataUrl, `data:image/png;base64,${png.toString("base64")}`);
+  assert.equal((await inputs[1]).dataUrl, `data:image/gif;base64,${gif.toString("base64")}`);
+  assert.equal((await inputs[2]).error, "ENOENT");
+  assert.match((await bridge.readLocalImage("C:\\synthetic\\other.png")).error, /缓存范围/);
 });
 
-test("save dialogs use the exported image format and preserve its bytes", async () => {
-  const handlers = new Map();
-  const dialogs = [];
-  const writes = [];
-  vm.runInNewContext(await readFile(new URL("../src/main/index.js", import.meta.url), "utf8"), {
-    console: { log() {}, error(error) { throw error; } }, Buffer,
-    require: name => {
-      if (name === "electron") return {
-        ipcMain: { on() {}, handle: (channel, fn) => handlers.set(channel, fn) },
-        BrowserWindow: { fromWebContents: () => null },
-        dialog: { showSaveDialog: async options => {
-          dialogs.push(options);
-          return { canceled: false, filePath: options.defaultPath };
-        } },
-      };
-      if (name === "fs") return { existsSync: () => false, writeFileSync: (path, bytes) => writes.push({ path, bytes }) };
-      if (name === "fs/promises") return {};
-      if (name === "path") return {};
-      throw new Error(name);
-    },
-  });
-  const save = handlers.get("qwqnt.message-to-image.saveBase64ToFile");
-  for (const format of ["gif", "png"]) {
-    await save({ sender: {} }, `test.${format}`, `data:image/${format};base64,dGVzdA==`);
+test("failed manual save leaves the existing image intact", async () => {
+  const { bridge, writes } = setup({ failWrite: true });
+  const target = "C:\\chosen\\test.png";
+  const existing = Buffer.from("existing image");
+  writes.set(target, existing);
+  assert.equal((await bridge.saveBase64ToFile("test.png", png.toString("base64"))).error, "ENOSPC");
+  assert.deepEqual([...writes], [[target, existing]]);
+});
+
+test("save verifies image type and returns the actual path without overwriting fixed-directory files", async () => {
+  const { bridge, dialogs, writes, event } = setup({});
+  for (const [kind, bytes] of [["gif", gif], ["png", png]]) {
+    const result = await bridge.saveBase64ToFile(`test.${kind}`, `data:image/${kind};base64,${bytes.toString("base64")}`);
+    assert.deepEqual(writes.get(result.filePath), bytes);
   }
   assert.deepEqual(dialogs.map(options => options.filters[0].extensions[0]), ["gif", "png"]);
-  assert.deepEqual(writes.map(write => write.path), ["test.gif", "test.png"]);
-  assert.ok(writes.every(write => write.bytes.toString() === "test"));
-  const saved = await handlers.get("qwqnt.message-to-image.saveBase64ToFile")({ sender: {} }, "test.png", "data:image/png;base64,dGVzdA==");
-  assert.equal(saved.filePath, "test.png");
+  assert.match((await bridge.saveBase64ToFile("test.gif", png.toString("base64"))).error, /格式或文件名无效/);
+  const fixed = setup({ savePath: "C:\\exports" });
+  const first = await fixed.bridge.saveBase64ToFile("test.png", png.toString("base64"));
+  const second = await fixed.bridge.saveBase64ToFile("test.png", png.toString("base64"));
+  assert.equal(first.filePath, "C:\\exports\\test.png");
+  assert.equal(second.filePath, "C:\\exports\\test-1.png");
+  assert.equal(fixed.writes.size, 2);
+  event.senderFrame = { url: event.sender.mainFrame.url };
+  assert.match((await bridge.saveBase64ToFile("test.png", png.toString("base64"))).error, /当前窗口/);
 });

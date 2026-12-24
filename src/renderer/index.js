@@ -8,7 +8,7 @@ import { parseMessage } from "./ir.js";
 import { setIRLogger } from "./ir.js";
 import { setImageLogger } from "./renderers/image.js";
 import { createSticker, setStickerHooks } from "./sticker.js";
-import { getParentElement, getUserName, getAvatarImg, isDarkTheme, logMain, findMessageRecord } from "./extract.js";
+import { getParentElement, getUserName, getAvatarImg, isDarkTheme, logMain, findMessageRecord, messageKey, messagePeer, isUnavailableMessage } from "./extract.js";
 import { readConfig } from "./config.js";
 import { setupMultiSelect, setMultiSelectHooks } from "./multi-select.js";
 import { buildSettingsUI, bindSettingsState } from "./settings-ui.js";
@@ -61,86 +61,97 @@ setMultiSelectHooks({ getScale: () => refreshConfig().scale });
 // ---------------------------------------------------------------------------
 // 右键菜单注入
 // ---------------------------------------------------------------------------
-let msgSticker = null;
+const menuSelector = ".q-context-menu";
+const exportSelector = ".message-to-image-export";
+let pending;
+let menuTarget;
+
+function clearMenuTarget() {
+  pending = undefined;
+  menuTarget = undefined;
+  document.querySelectorAll(exportSelector).forEach(item => item.remove());
+}
 
 document.addEventListener("mouseup", (event) => {
   if (event.button !== 2) {
-    msgSticker = null;
+    if (!event.target?.closest?.(menuSelector)) clearMenuTarget();
     return;
   }
-  refreshConfig();
-  msgSticker = null;
+  const now = performance.now();
+  const ambiguous = pending && now <= pending.expires;
+  clearMenuTarget();
   const messageEl = getParentElement(event.target, "message");
-  if (!messageEl) {
-    logMain("[诊断] 右键目标不在消息行内: class=", event.target.className);
-    return;
+  const record = messageEl && findMessageRecord(messageEl)?.msgRecord;
+  const key = messageKey(record);
+  pending = { expires: now + 1000 };
+  if (!ambiguous && key && !isUnavailableMessage(record) && parseMessage(record, { messageEl }).length) {
+    pending.target = { messageEl, record, key, peer: messagePeer(record) };
   }
+}, true);
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") clearMenuTarget();
+}, true);
 
-  const found = findMessageRecord(messageEl);
-  if (!found) {
-    logMain("未找到消息记录（msgRecord），尝试 DOM 文本兜底");
-    const domText = messageEl.querySelector(".message-content")?.innerText?.trim();
-    if (!domText) return;
-    // DOM 兜底：仅按纯文本渲染（无 @ 染色/无图片/无回复），保证按钮可用
-    msgSticker = {
-      userName: getUserName(messageEl, null),
-      nodes: [{ v: 1, type: "text", inline: true, w: 0, h: 0, data: { text: domText } }],
-      avatarImg: getAvatarImg(messageEl).img,
-      avatarUrl: getAvatarImg(messageEl).url,
-      fontFamily: getComputedStyle(messageEl).getPropertyValue("font-family"),
-      fromDomFallback: true,
-    };
-    return;
+async function exportMessage(target) {
+  const { messageEl, key, peer } = target;
+  const record = messageEl.isConnected && findMessageRecord(messageEl)?.msgRecord;
+  if (menuTarget !== target || messageKey(record) !== key || messagePeer(record) !== peer ||
+      (!peer && record !== target.record) || isUnavailableMessage(record)) {
+    throw new Error("无法确认原消息，请重新右键选择");
   }
-  const msgRecord = found.msgRecord;
-  const nodes = parseMessage(msgRecord, { messageEl });
-  if (!nodes.length) return;
-
-  const userName = getUserName(messageEl, msgRecord);
+  const nodes = parseMessage(record, { messageEl });
+  if (!nodes.length) throw new Error("原消息已撤回或无法导出");
+  menuTarget = undefined;
   const avatar = getAvatarImg(messageEl);
-  const fontFamily = getComputedStyle(messageEl).getPropertyValue("font-family");
-  msgSticker = { userName, nodes, avatarImg: avatar.img, avatarUrl: avatar.url, fontFamily };
-});
+  const fontFamily = getComputedStyle(messageEl).fontFamily;
+  const item = { type: "msg", userName: getUserName(messageEl, record), nodes, avatarImg: avatar.img, avatarUrl: avatar.url };
+  await createSticker({ items: [item], isDark: isDarkTheme(), scale: refreshConfig().scale, fontFamily });
+}
 
-function appendMenuItem(qContextMenu, icon, title, onClick, keepOpen) {
-  const template =
-    qContextMenu.querySelector(`.q-context-menu-item:not([disabled="true"])`) ||
-    document.querySelector(`.q-context-menu-item:not([disabled="true"])`);
+function appendMenuItem(qContextMenu, onClick) {
+  const template = qContextMenu.querySelector('.q-context-menu-item:not([disabled="true"]):not(.message-to-image-export)');
   if (!template) return null;
 
   const item = template.cloneNode(true);
+  item.classList.add("message-to-image-export");
   item.removeAttribute("id");
   item.style.removeProperty("color");
   const iconEl = item.querySelector(".q-icon");
-  if (iconEl && icon) iconEl.innerHTML = icon;
+  if (iconEl) iconEl.innerHTML = imageIcon;
   const textEl = item.querySelector(".q-context-menu-item__text");
   if (textEl) {
-    textEl.innerText = title;
+    textEl.innerText = "转图片";
   } else {
-    item.innerText = title;
+    item.innerText = "转图片";
   }
 
   item.addEventListener("click", () => {
     onClick();
-    if (!keepOpen) qContextMenu.remove();
+    qContextMenu.remove();
   });
   qContextMenu.appendChild(item);
   return item;
 }
 
-new MutationObserver(() => {
-  const qContextMenu = document.querySelector(".q-context-menu:not(.message-to-image-injected)");
-  if (!qContextMenu) return;
-  qContextMenu.classList.add("message-to-image-injected");
-
-  if (msgSticker) {
-    const scale = pluginConfig.scale > 0 ? pluginConfig.scale : 2;
-    const data = { ...msgSticker, isDark: isDarkTheme(), scale };
-    data.items = [{ type: "msg", ...msgSticker }];
-      appendMenuItem(qContextMenu, imageIcon, "转图片", () => createSticker(data).catch(err => {
-        logMain("导出失败:", err?.message || String(err));
-        showNotification(`生成失败：${err?.message || String(err)}`, "error");
-      }));
+new MutationObserver(records => {
+  if (pending && performance.now() > pending.expires) pending = undefined;
+  if (!pending?.target) return;
+  const menus = new Set();
+  for (const { addedNodes } of records) for (const node of addedNodes) {
+    if (node.nodeType !== Node.ELEMENT_NODE || !node.isConnected || node.matches(exportSelector)) continue;
+    const menu = node.closest(menuSelector) || node.querySelector(menuSelector);
+    if (menu) menus.add(menu);
+  }
+  if (menus.size > 1) { clearMenuTarget(); return; }
+  const menu = menus.values().next().value;
+  if (!menu) return;
+  const target = pending.target;
+  if (appendMenuItem(menu, () => exportMessage(target).catch(err => {
+    logMain("导出失败:", err?.message || String(err));
+    showNotification(`生成失败：${err?.message || String(err)}`, "error");
+  }))) {
+    menuTarget = target;
+    pending = undefined;
   }
 }).observe(document.body, { childList: true, subtree: true });
 

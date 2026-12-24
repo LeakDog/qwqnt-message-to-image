@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import "../src/renderer/renderers/text-at.js";
+import "../src/renderer/renderers/image.js";
 import { buildMultiItems, collectSelectedMessageEls, exitMultiSelect, isMessageSelected, syncSelectedRows } from "../src/renderer/multi-select.js";
 
 function rowWithProps(props, checkedElement = null) {
@@ -54,7 +55,7 @@ test("multi-select collector keeps selected endpoints and excludes unselected ga
   }
 });
 
-test("multi-select retains a selected message after its row is unmounted", () => {
+test("multi-select refuses to export an offscreen snapshot without current host selection", () => {
   exitMultiSelect();
   const row = rowWithProps({ pickerData: { selected: true }, msgId: "selected-1" });
   const originalDocument = globalThis.document;
@@ -64,11 +65,68 @@ test("multi-select retains a selected message after its row is unmounted", () =>
   try {
     syncSelectedRows([row]);
     globalThis.document.querySelectorAll = () => [];
-    const items = buildMultiItems();
-    assert.equal(items.length, 1);
-    assert.equal(items[0].type, "msg");
-    assert.equal(items[0].userName, "");
+    assert.throws(() => buildMultiItems(), /无法核对离屏消息/);
   } finally {
+    exitMultiSelect();
+    globalThis.document = originalDocument;
+    globalThis.getComputedStyle = originalComputedStyle;
+  }
+});
+
+test("multi-select removes a deselected sequence-only record and refuses a recalled record", () => {
+  exitMultiSelect();
+  const row = rowWithProps({ pickerData: { selected: true } });
+  const { props } = row.__VUE__[0];
+  delete props.msgRecord.msgId;
+  const originalDocument = globalThis.document;
+  const originalComputedStyle = globalThis.getComputedStyle;
+  globalThis.document = { querySelectorAll: () => [row] };
+  globalThis.getComputedStyle = () => ({ fontFamily: "sans-serif" });
+  try {
+    assert.equal(buildMultiItems().length, 1);
+    props.pickerData.selected = false;
+    assert.deepEqual(buildMultiItems(), []);
+    props.pickerData.selected = true;
+    assert.equal(buildMultiItems().length, 1);
+    props.msgRecord.elements = [{ grayTipElement: {} }];
+    assert.throws(() => buildMultiItems(), /已撤回/);
+  } finally {
+    exitMultiSelect();
+    globalThis.document = originalDocument;
+    globalThis.getComputedStyle = originalComputedStyle;
+  }
+});
+
+test("multi-select keeps a visible selection while QQ's picked list catches up", () => {
+  exitMultiSelect();
+  const row = rowWithProps({ pickerData: { selected: true } });
+  row.__VUE__[0].parent = { ctx: { msgStore: { pickedMsgs: {} } } };
+  const originalDocument = globalThis.document;
+  const originalComputedStyle = globalThis.getComputedStyle;
+  globalThis.document = { querySelectorAll: () => [row] };
+  globalThis.getComputedStyle = () => ({ fontFamily: "sans-serif" });
+  try { assert.equal(buildMultiItems().length, 1); }
+  finally {
+    exitMultiSelect();
+    globalThis.document = originalDocument;
+    globalThis.getComputedStyle = originalComputedStyle;
+  }
+});
+
+test("multi-select refuses a picked record from another peer even when its ID matches", () => {
+  exitMultiSelect();
+  const row = rowWithProps({ pickerData: { selected: true } });
+  const { msgRecord } = row.__VUE__[0].props;
+  msgRecord.peerUid = "current";
+  row.__VUE__[0].parent = { ctx: { msgStore: { pickedMsgs: {
+    [msgRecord.msgId]: { selected: true, msg: { ...msgRecord, peerUid: "previous" } },
+  } } } };
+  const originalDocument = globalThis.document;
+  const originalComputedStyle = globalThis.getComputedStyle;
+  globalThis.document = { querySelectorAll: () => [row] };
+  globalThis.getComputedStyle = () => ({ fontFamily: "sans-serif" });
+  try { assert.throws(() => buildMultiItems(), /当前会话不一致/); }
+  finally {
     exitMultiSelect();
     globalThis.document = originalDocument;
     globalThis.getComputedStyle = originalComputedStyle;
@@ -145,6 +203,38 @@ test("multi-select exports every QQ picked message when only one selected row is
       "E:/avatars/1",
       "E:/avatars/3",
     ]);
+  } finally {
+    exitMultiSelect();
+    globalThis.document = originalDocument;
+    globalThis.getComputedStyle = originalComputedStyle;
+  }
+});
+
+test("offscreen exports reuse observed image details only for the current image identity", () => {
+  exitMultiSelect();
+  const row = rowWithProps({ pickerData: { selected: true }, msgId: "photo-row" });
+  const visible = rowWithProps({ msgId: "visible-row" });
+  const record = row.__VUE__[0].props.msgRecord;
+  record.peerUid = visible.__VUE__[0].props.msgRecord.peerUid = "test-peer";
+  record.msgTime = 1735084800;
+  record.elements = [{ elementId: "photo", picElement: { fileUuid: "first" } }];
+  const oldUrl = "https://example.test/observed.png";
+  row.querySelectorAll = selector => selector.startsWith(".pic-element") ? [{ src: oldUrl,
+    getBoundingClientRect: () => ({ width: 120, height: 90 }) }] : [];
+  const picked = { selected: true, msg: record };
+  visible.__VUE__[0].parent = { ctx: { msgStore: { pickedMsgs: { [record.msgId]: picked } } } };
+  const originalDocument = globalThis.document;
+  const originalComputedStyle = globalThis.getComputedStyle;
+  globalThis.document = { querySelectorAll: () => [visible] };
+  globalThis.getComputedStyle = () => ({ fontFamily: "sans-serif" });
+  try {
+    syncSelectedRows([row]);
+    const items = buildMultiItems();
+    assert.equal(items[0].type, "time");
+    assert.deepEqual(items[1].nodes[0].data.urls, [oldUrl]);
+    assert.equal(items[1].nodes[0].data.dw, 120);
+    picked.msg = { ...record, elements: [{ elementId: "photo", picElement: { fileUuid: "replaced" } }] };
+    assert.deepEqual(buildMultiItems()[1].nodes[0].data.urls, []);
   } finally {
     exitMultiSelect();
     globalThis.document = originalDocument;

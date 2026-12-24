@@ -6,6 +6,16 @@ import "../src/renderer/renderers/image.js";
 import { parseMessage, layoutNodes, getRenderer } from "../src/renderer/ir.js";
 import { formatTime } from "../src/renderer/renderers/time.js";
 import { toLocalFilePath } from "../src/renderer/image-loader.js";
+import { truncateText } from "../src/renderer/renderers/text-at.js";
+
+test("layout and truncation keep composed characters intact and respect carriage returns", () => {
+  const emoji = "👩‍💻";
+  const ctx = { measureText: text => ({ width: [...text.replaceAll(emoji, "*")].length }) };
+  const nodes = parseMessage({ elements: [{ textElement: { content: `${emoji}\ra` } }] });
+  const lines = layoutNodes(ctx, nodes, 1, "sans-serif");
+  assert.deepEqual(lines.map(line => line.segments.map(segment => segment.text)), [[emoji], ["a"]]);
+  assert.equal(truncateText(ctx, `${emoji}ab`, 2), `${emoji}…`);
+});
 
 test("QQ textElement distinguishes plain text, member mention and everyone", () => {
   const nodes = parseMessage({ elements: [
@@ -57,6 +67,12 @@ test("animated pictures try the original URL before a static DOM thumbnail", () 
   } }] }, { messageEl });
   assert.equal(node.data.animatedHint, true);
   assert.deepEqual(node.data.urls.slice(0, 2), ["https://example.test/original.gif", image.currentSrc]);
+  image.closest = () => null;
+  const [unmarked] = parseMessage({ elements: [{ picElement: {
+    originImageUrl: "https://example.test/original.gif?synthetic=1",
+  } }] }, { messageEl });
+  assert.equal(unmarked.data.animatedHint, false);
+  assert.deepEqual(unmarked.data.urls.slice(0, 2), ["https://example.test/original.gif?synthetic=1", image.currentSrc]);
 });
 
 test("layout preserves trailing blank line and block ordering", () => {

@@ -74,6 +74,21 @@ export function findMessageRecord(element, maxDepth = 12) {
   return null;
 }
 
+export function messageKey(record) {
+  const id = record?.msgId || record?.msgSeq || record?.msgRandom;
+  return id == null ? null : String(id);
+}
+
+export function messagePeer(record) {
+  const peer = record?.peerUid || record?.peerUin;
+  return peer ? `${record.chatType ?? ""}:${peer}` : null;
+}
+
+export function isUnavailableMessage(record) {
+  return Number(record?.recallTime) > 0 || record?.elements?.some(el => el?.grayTipElement) ||
+    /system|notice|notification/i.test(String(record?.msgType));
+}
+
 export function isDarkTheme() {
   const theme =
     document.body.getAttribute("q-theme") || document.documentElement.getAttribute("q-theme");

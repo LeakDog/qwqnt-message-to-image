@@ -19,7 +19,7 @@
 
 ## 安装
 
-本插件采用**源码多文件 + vite 构建**的工程结构，需要先构建出产物再安装。
+可从 [GitHub Releases](https://github.com/LeakDog/qwqnt-message-to-image/releases/latest) 下载已构建的安装 ZIP，或按下面的步骤从源码构建。
 
 ### 构建
 
@@ -33,8 +33,8 @@ npm run build
 ### 安装步骤
 
 1. 先安装并启用 [qwqnt-hako](https://github.com/qwqnt-community/qwqnt-hako)
-2. 构建本插件，得到 `dist/` 产物
-3. 将本文件夹放入 QwQNT 的插件目录
+2. 解压安装 ZIP，或从源码构建得到 `dist/` 产物
+3. 将 `package.json` 和完整的 `dist/` 放入 QwQNT 插件目录下的 `qwqnt-message-to-image` 文件夹
 4. 重启 QQ
 
 ### 开发

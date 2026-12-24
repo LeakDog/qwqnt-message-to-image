@@ -5,6 +5,7 @@ import { MSG_BOX_MAX_WIDTH, REPLY_ACCENT, REPLY_GAP, REPLY_PAD_X, REPLY_PAD_Y, R
 
 // 被回复消息内容占位：图片/文件/空 → 显示 [图片]/[文件]/[原消息已删除]
 function replySummaryText(reply, messageEl) {
+  if (reply.sourceMsgExpired || reply.replyMsgRevokeType) return "原消息已删除";
   const text = reply.sourceMsgText || (reply.sourceMsgTextElems || []).map((el) => {
     if (el.textElemContent) return el.textElemContent;
     if (el.picElem) return "[图片]";
@@ -13,7 +14,7 @@ function replySummaryText(reply, messageEl) {
   }).join("") || messageEl?.querySelector(".reply-element .reply-content")?.textContent?.trim();
   if (text) return String(text);
   if (reply.sourceMsgIsIncPic) return "[图片]";
-  return reply.sourceMsgExpired || reply.replyMsgRevokeType ? "原消息已删除" : "[引用消息]";
+  return "[引用消息]";
 }
 
 registerElementRenderer("reply", {

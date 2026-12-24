@@ -1,14 +1,18 @@
 // 内置渲染器：text / at
-import { makeNode, registerElementRenderer, atDisplayText } from "../ir.js";
+import { makeNode, registerElementRenderer, atDisplayText, textSegments } from "../ir.js";
 
 // 按最大宽度截断文本，超长尾部加省略号
 export function truncateText(ctx, text, maxWidth) {
-  let out = String(text || "");
-  if (ctx.measureText(out).width <= maxWidth) return out;
-  while (out.length > 1 && ctx.measureText(out + "…").width > maxWidth) {
-    out = out.slice(0, -1);
+  const value = String(text || "");
+  if (ctx.measureText(value).width <= maxWidth) return value;
+  if (ctx.measureText("…").width > maxWidth) return "";
+  let end = 0;
+  for (const { index, segment } of textSegments(value)) {
+    const next = index + segment.length;
+    if (ctx.measureText(value.slice(0, next) + "…").width > maxWidth) break;
+    end = next;
   }
-  return out + "…";
+  return value.slice(0, end) + "…";
 }
 
 registerElementRenderer("text", {
